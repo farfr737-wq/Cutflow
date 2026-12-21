@@ -27,7 +27,7 @@ class EglCore(recordable: Boolean) {
         if (recordable) {
             attrs.addAll(listOf(0x3142 /* EGL_RECORDABLE_ANDROID */, 1, EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT))
         } else {
-            attrs.addAll(listOf(EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT))
+            attrs.addAll(listOf(EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT or EGL14.EGL_WINDOW_BIT))
         }
         attrs.add(EGL14.EGL_NONE)
         val configs = arrayOfNulls<EGLConfig>(1)

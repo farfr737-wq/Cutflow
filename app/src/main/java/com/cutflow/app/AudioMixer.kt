@@ -111,33 +111,53 @@ object AudioMixer {
         }
     }
 
-    /** Весь проект -> interleaved stereo 44.1k. null, если звука нет. */
-    fun mix(ctx: Context, p: Project): ShortArray? {
-        val total = p.totalUs
-        if (total <= 0) return null
-        val frames = ceil(total / 1e6 * SR).toInt() + SR / 10
+    /**
+     * Микс отрезка проекта [fromUs, toUs) -> interleaved stereo 44.1k. Кадр 0 буфера = fromUs.
+     * Для экспорта вызывается на весь проект, для предпросмотра — на окно от позиции маркера (быстро и мало памяти).
+     * null, если звука нет.
+     */
+    fun mix(ctx: Context, p: Project, fromUs: Long = 0L, toUs: Long = p.totalUs): ShortArray? {
+        if (toUs <= fromUs) return null
+        val frames = ceil((toUs - fromUs) / 1e6 * SR).toInt() + SR / 10
         val dst = ShortArray(frames * 2)
         val starts = p.starts()
         var any = false
 
         for ((i, c) in p.clips.withIndex()) {
             if (c.isImage || c.volume <= 0f) continue
-            val pcm = decode(ctx, c.uri, c.inUs, c.outUs) ?: continue
-            val startFrame = (starts[i] / 1e6 * SR).toInt()
-            val maxFrames = (c.durationUs / 1e6 * SR).toInt()
-            val fin = (p.overlap(i) / 1e6 * SR).toInt()
-            val fout = (p.overlap(i + 1) / 1e6 * SR).toInt()
+            val cs = starts[i]
+            val ce = cs + c.durationUs
+            if (ce <= fromUs || cs >= toUs) continue
+            val skipTl = maxOf(0L, fromUs - cs)                      // сколько времени клипа уже прошло к fromUs
+            val decIn = c.inUs + (skipTl * c.speed).toLong()
+            val decOut = if (ce > toUs) c.inUs + ((toUs - cs) * c.speed).toLong() else c.outUs
+            val pcm = decode(ctx, c.uri, decIn, decOut) ?: continue
+            val from = maxOf(cs, fromUs)
+            val to = minOf(ce, toUs)
+            val startFrame = ((from - fromUs) / 1e6 * SR).toInt()
+            val maxFrames = ((to - from) / 1e6 * SR).toInt()
+            val fin = if (skipTl > 0) 0 else (p.overlap(i) / 1e6 * SR).toInt()
+            val fout = if (ce > toUs) 0 else (p.overlap(i + 1) / 1e6 * SR).toInt()
             mixInto(dst, startFrame, pcm, c.speed, c.volume, maxFrames, fin, fout)
             any = true
         }
         for (a in p.audios) {
             if (a.volume <= 0f) continue
+            val ae = a.startUs + a.durUs
+            if (ae <= fromUs || a.startUs >= toUs) continue
+            val skip = maxOf(0L, fromUs - a.startUs)
+            val from = maxOf(a.startUs, fromUs)
+            val to = minOf(ae, toUs)
             val pcm = when {
-                a.sfx != null -> Pcm(Sfx.generate(a.sfx), SR, 1)
-                a.uri != null -> decode(ctx, a.uri, a.srcInUs, a.srcInUs + a.durUs)
+                a.sfx != null -> {
+                    val all = Sfx.generate(a.sfx)
+                    val sk = (skip / 1e6 * SR).toInt().coerceAtMost(all.size)
+                    if (sk >= all.size) null else Pcm(if (sk == 0) all else all.copyOfRange(sk, all.size), SR, 1)
+                }
+                a.uri != null -> decode(ctx, a.uri, a.srcInUs + skip, a.srcInUs + a.durUs)
                 else -> null
             } ?: continue
-            mixInto(dst, (a.startUs / 1e6 * SR).toInt(), pcm, 1f, a.volume, (a.durUs / 1e6 * SR).toInt(), 0, 0)
+            mixInto(dst, ((from - fromUs) / 1e6 * SR).toInt(), pcm, 1f, a.volume, ((to - from) / 1e6 * SR).toInt(), 0, 0)
             any = true
         }
         return if (any) dst else null

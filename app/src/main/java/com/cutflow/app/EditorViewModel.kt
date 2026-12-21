@@ -11,6 +11,8 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import android.content.Intent
+import android.view.Surface
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.AndroidViewModel
@@ -23,9 +25,11 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.File
+import kotlin.math.max
 import kotlin.math.min
 
-private data class PreviewReq(val project: Project, val t: Long)
+private data class PreviewReq(val project: Project, val t: Long, val n: Int = 0)
 
 class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private val ctx get() = getApplication<Application>()
@@ -36,7 +40,6 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     var selClip by mutableStateOf<Long?>(null)
     var selText by mutableStateOf<Long?>(null)
     var selAudio by mutableStateOf<Long?>(null)
-    var preview by mutableStateOf<ImageBitmap?>(null); private set
     var busy by mutableStateOf<String?>(null); private set
     var message by mutableStateOf<String?>(null)
 
@@ -66,13 +69,78 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     init {
         viewModelScope.launch {
             req.collectLatest { r ->
-                val bmp = withContext(engine.dispatcher) {
-                    runCatching { engine.render(r.project, r.t, 540) }
-                        .onFailure { android.util.Log.e("CutFlow", "preview", it) }.getOrNull()
+                withContext(engine.dispatcher) {
+                    runCatching { engine.draw(r.project, r.t) }
+                        .onFailure { android.util.Log.e("CutFlow", "preview", it) }
                 }
-                if (bmp != null) preview = bmp.asImageBitmap()
             }
         }
+        loadSaved()
+    }
+
+    // ------------------------------------------------------------ экран превью
+
+    fun attachSurface(surface: Surface, w: Int, h: Int) {
+        viewModelScope.launch(engine.dispatcher) {
+            runCatching { engine.attach(surface, w, h) }.onFailure { android.util.Log.e("CutFlow", "attach", it) }
+            withContext(Dispatchers.Main) { refresh(force = true) }
+        }
+    }
+
+    fun detachSurface() {
+        stopPlay()
+        // синхронно ждём GL-поток: после возврата Surface уже нельзя использовать
+        runCatching {
+            kotlinx.coroutines.runBlocking {
+                kotlinx.coroutines.withTimeoutOrNull(1500) { withContext(engine.dispatcher) { engine.detach() } }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ автосохранение
+
+    private val saveFile get() = File(ctx.filesDir, "project.json")
+    private var saveJob: Job? = null
+
+    private fun scheduleSave() {
+        saveJob?.cancel()
+        val snap = project
+        saveJob = viewModelScope.launch(Dispatchers.IO) {
+            delay(700)
+            runCatching { saveFile.writeText(ProjectIO.toJson(snap)) }
+        }
+    }
+
+    private fun loadSaved() {
+        viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                runCatching {
+                    if (!saveFile.exists()) return@runCatching null
+                    val p = ProjectIO.fromJson(saveFile.readText())
+                    // выкидываем файлы, которых больше нет / нет доступа
+                    val okClips = p.clips.filter { c -> canOpen(c.uri) }
+                    val okAudio = p.audios.filter { a -> a.uri == null || canOpen(a.uri) }
+                    val lost = (p.clips.size - okClips.size) + (p.audios.size - okAudio.size)
+                    Pair(p.copy(clips = okClips, audios = okAudio), lost)
+                }.getOrNull()
+            }
+            if (loaded != null && project.clips.isEmpty()) {
+                project = loaded.first
+                idCounter = max(idCounter, ProjectIO.maxId(project) + 1)
+                refresh()
+                if (loaded.second > 0) msg("Часть файлов проекта больше недоступна и была убрана (${loaded.second}).")
+            }
+        }
+    }
+
+    private fun canOpen(uri: Uri): Boolean = runCatching { ctx.contentResolver.openInputStream(uri)?.use { true } ?: false }.getOrDefault(false)
+
+    fun newProject() {
+        stopPlay()
+        undo.clear(); redo.clear(); canUndo = false; canRedo = false
+        project = Project(); playhead = 0L
+        selClip = null; selText = null; selAudio = null
+        scheduleSave(); refresh()
     }
 
     override fun onCleared() {
@@ -104,21 +172,26 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         playhead = playhead.coerceIn(0L, project.totalUs)
         canUndo = undo.isNotEmpty(); canRedo = redo.isNotEmpty()
         refresh()
+        scheduleSave()
     }
 
     fun undo() {
         val p = undo.removeLastOrNull() ?: return
         redo.addLast(project); project = p; lastKey = null
-        canUndo = undo.isNotEmpty(); canRedo = redo.isNotEmpty(); refresh()
+        canUndo = undo.isNotEmpty(); canRedo = redo.isNotEmpty(); refresh(); scheduleSave()
     }
 
     fun redo() {
         val p = redo.removeLastOrNull() ?: return
         undo.addLast(project); project = p; lastKey = null
-        canUndo = undo.isNotEmpty(); canRedo = redo.isNotEmpty(); refresh()
+        canUndo = undo.isNotEmpty(); canRedo = redo.isNotEmpty(); refresh(); scheduleSave()
     }
 
-    private fun refresh() { req.value = PreviewReq(project, playhead) }
+    private var forceN = 0
+    private fun refresh(force: Boolean = false) {
+        if (force) forceN++
+        req.value = PreviewReq(project, playhead, forceN)
+    }
 
     fun seek(t: Long) { playhead = t.coerceIn(0L, project.totalUs); refresh() }
 
@@ -149,8 +222,13 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         } catch (e: Throwable) { null }
     }
 
+    private fun keepAccess(uri: Uri) {
+        runCatching { ctx.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+    }
+
     fun addMedia(uris: List<Uri>) {
         if (uris.isEmpty()) return
+        uris.forEach { keepAccess(it) }
         viewModelScope.launch {
             busy = "Импорт…"
             val probes = withContext(Dispatchers.IO) { uris.mapNotNull { probe(it) } }
@@ -252,6 +330,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun addSoundFile(uri: Uri, name: String, music: Boolean) {
+        keepAccess(uri)
         viewModelScope.launch {
             val dur = withContext(Dispatchers.IO) {
                 runCatching {
@@ -388,26 +467,33 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         audioPreview.stop()
     }
 
+    /**
+     * Видео стартует мгновенно (часы — системное время). Звук микшируется в фоне только для окна
+     * впереди маркера и включается, когда готов, — никаких диалогов «подождите».
+     */
     private fun startPlay() {
         if (project.clips.isEmpty()) return
         if (playhead >= project.totalUs - 50_000) seek(0)
         playing = true
+        val snap = project
+        val startT = playhead
+        val t0 = System.nanoTime()
         playJob = viewModelScope.launch {
-            val snap = project
-            busy = "Готовлю звук…"
-            val pcm = withContext(Dispatchers.Default) { runCatching { AudioMixer.mix(ctx, snap) }.getOrNull() }
-            busy = null
-            if (!playing) return@launch
-            val startT = playhead
-            val hasAudio = pcm != null
-            if (pcm != null) audioPreview.start(pcm, startT)
-            val t0 = System.nanoTime()
+            launch(Dispatchers.Default) {
+                val window = 240_000_000L
+                val to = min(snap.totalUs, startT + window)
+                val pcm = runCatching { AudioMixer.mix(ctx, snap, startT, to) }.getOrNull()
+                if (pcm != null && playing) {
+                    val now = startT + (System.nanoTime() - t0) / 1000
+                    audioPreview.start(pcm, ((now - startT) / 1e6 * AudioMixer.SR).toInt())
+                }
+            }
             while (playing) {
-                val t = if (hasAudio) audioPreview.positionUs() else startT + (System.nanoTime() - t0) / 1000
+                val t = startT + (System.nanoTime() - t0) / 1000
                 if (t >= project.totalUs) { playhead = project.totalUs; refresh(); break }
                 playhead = t
                 refresh()
-                delay(10)
+                delay(12)
             }
             stopPlay()
         }

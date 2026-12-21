@@ -81,8 +81,8 @@ vec4 cubeT(vec2 uv, float fx) {
             "vec4 transition(vec2 uv) { vec4 k = vec4(0.0, 0.0, 0.0, 1.0); return mix(mix(getFromColor(uv), k, smoothstep(0.0, 0.5, progress)), getToColor(uv), smoothstep(0.5, 1.0, progress)); }"),
         TrBuiltin("fadewhite", "Вспышка",
             "vec4 transition(vec2 uv) { vec4 k = vec4(1.0); return mix(mix(getFromColor(uv), k, smoothstep(0.0, 0.5, progress)), getToColor(uv), smoothstep(0.5, 1.0, progress)); }"),
-        TrBuiltin("cube_left", "3D куб ←", CUBE + "vec4 transition(vec2 uv) { return cubeT(uv, 0.0); }"),
-        TrBuiltin("cube_right", "3D куб →", CUBE + "vec4 transition(vec2 uv) { return cubeT(uv, 1.0); }"),
+        TrBuiltin("cube_left", "3D куб влево", CUBE + "vec4 transition(vec2 uv) { return cubeT(uv, 0.0); }"),
+        TrBuiltin("cube_right", "3D куб вправо", CUBE + "vec4 transition(vec2 uv) { return cubeT(uv, 1.0); }"),
         TrBuiltin("flip", "3D переворот карты", """
 vec4 transition(vec2 uv) {
     float a = progress * PI;
@@ -96,36 +96,36 @@ vec4 transition(vec2 uv) {
     if (progress < 0.5) return getFromColor(p);
     return getToColor(vec2(1.0 - p.x, p.y));
 }"""),
-        TrBuiltin("wipeleft", "Шторка ←", "vec4 transition(vec2 uv) { return uv.x < 1.0 - progress ? getFromColor(uv) : getToColor(uv); }"),
-        TrBuiltin("wiperight", "Шторка →", "vec4 transition(vec2 uv) { return uv.x > progress ? getFromColor(uv) : getToColor(uv); }"),
-        TrBuiltin("wipeup", "Шторка ↑", "vec4 transition(vec2 uv) { return uv.y < 1.0 - progress ? getFromColor(uv) : getToColor(uv); }"),
-        TrBuiltin("wipedown", "Шторка ↓", "vec4 transition(vec2 uv) { return uv.y > progress ? getFromColor(uv) : getToColor(uv); }"),
-        TrBuiltin("slideleft", "Сдвиг ←", """
+        TrBuiltin("wipeleft", "Шторка влево", "vec4 transition(vec2 uv) { return uv.x < 1.0 - progress ? getFromColor(uv) : getToColor(uv); }"),
+        TrBuiltin("wiperight", "Шторка вправо", "vec4 transition(vec2 uv) { return uv.x > progress ? getFromColor(uv) : getToColor(uv); }"),
+        TrBuiltin("wipeup", "Шторка вверх", "vec4 transition(vec2 uv) { return uv.y < 1.0 - progress ? getFromColor(uv) : getToColor(uv); }"),
+        TrBuiltin("wipedown", "Шторка вниз", "vec4 transition(vec2 uv) { return uv.y > progress ? getFromColor(uv) : getToColor(uv); }"),
+        TrBuiltin("slideleft", "Сдвиг влево", """
 vec4 transition(vec2 uv) {
     float x = uv.x + progress;
     return x < 1.0 ? getFromColor(vec2(x, uv.y)) : getToColor(vec2(x - 1.0, uv.y));
 }"""),
-        TrBuiltin("slideright", "Сдвиг →", """
+        TrBuiltin("slideright", "Сдвиг вправо", """
 vec4 transition(vec2 uv) {
     float x = uv.x - progress;
     return x >= 0.0 ? getFromColor(vec2(x, uv.y)) : getToColor(vec2(x + 1.0, uv.y));
 }"""),
-        TrBuiltin("slideup", "Сдвиг ↑", """
+        TrBuiltin("slideup", "Сдвиг вверх", """
 vec4 transition(vec2 uv) {
     float y = uv.y + progress;
     return y < 1.0 ? getFromColor(vec2(uv.x, y)) : getToColor(vec2(uv.x, y - 1.0));
 }"""),
-        TrBuiltin("slidedown", "Сдвиг ↓", """
+        TrBuiltin("slidedown", "Сдвиг вниз", """
 vec4 transition(vec2 uv) {
     float y = uv.y - progress;
     return y >= 0.0 ? getFromColor(vec2(uv.x, y)) : getToColor(vec2(uv.x, y + 1.0));
 }"""),
-        TrBuiltin("coverleft", "Накрытие ←", """
+        TrBuiltin("coverleft", "Накрытие влево", """
 vec4 transition(vec2 uv) {
     float edge = 1.0 - progress;
     return uv.x > edge ? getToColor(vec2(uv.x - edge, uv.y)) : getFromColor(uv);
 }"""),
-        TrBuiltin("revealleft", "Раскрытие ←", """
+        TrBuiltin("revealleft", "Раскрытие влево", """
 vec4 transition(vec2 uv) {
     float x = uv.x + progress;
     return x < 1.0 ? getFromColor(vec2(x, uv.y)) : getToColor(uv);

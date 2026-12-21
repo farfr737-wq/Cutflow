@@ -146,6 +146,14 @@ class Compositor(private val ctx: Context) {
             }
         }
         drawTexts(p, tUs, w, h)
+        // Заранее открываем следующий клип, чтобы декодер не создавался прямо во время перехода
+        if (plan != null && plan.from < 0) {
+            val n = plan.to + 1
+            if (n < p.clips.size && starts[n] - tUs in 0..1_500_000L) {
+                val c = p.clips[n]
+                runCatching { srcs.get(c).seek(c.inUs) }
+            }
+        }
     }
 
     private fun drawLayer(p: Project, idx: Int, t: Long, starts: LongArray, srcs: SourceCache, target: Int, w: Int, h: Int) {
